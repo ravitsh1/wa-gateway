@@ -13,6 +13,10 @@ import {
 import { pino } from 'pino'
 import type { Gateway, GroupInfo, SessionState, SessionStatus, Transport } from './gateway.js'
 import { isGroupJid, isLidJid, jidToPhone, keyToPhone, phoneToJid } from './phone.js'
+import { WaVersion } from './wa-version.js'
+
+/** The close code WhatsApp gives a client that names a web version it no longer accepts. */
+const VERSION_REFUSED = 405
 
 type Log = { info: (o: object, m?: string) => void; warn: (o: object, m?: string) => void }
 
@@ -32,6 +36,9 @@ export class WhatsApp implements Transport {
   // Library logs can include message metadata; keep only errors.
   private libLog = pino({ level: 'error' })
   private groupList: { at: number; groups: GroupInfo[] } | null = null
+  private version = new WaVersion()
+  private refused = false
+  private named: string | null = null
 
   constructor(
     dataDir: string,
@@ -55,7 +62,14 @@ export class WhatsApp implements Transport {
     if (this.stopped) return
     mkdirSync(this.authDir, { recursive: true, mode: 0o700 })
     const { state, saveCreds } = await useMultiFileAuthState(this.authDir)
+    const version = await this.version.get(this.refused)
+    if (this.stopped) return
+    if (version && version.join('.') !== this.named) {
+      this.named = version.join('.')
+      this.log.info({ version: this.named }, 'whatsapp web version')
+    }
     const sock = makeWASocket({
+      ...(version ? { version } : {}),
       auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, this.libLog) },
       logger: this.libLog,
       browser: Browsers.ubuntu('Chrome'),
@@ -79,6 +93,7 @@ export class WhatsApp implements Transport {
         if (this.sock !== sock) return
         this.sock = null
         const code = (u.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode
+        this.refused = code === VERSION_REFUSED
         if (code === DisconnectReason.loggedOut) {
           // Unlinked from the phone: the stored keys are useless, start over with a new QR.
           rmSync(this.authDir, { recursive: true, force: true })

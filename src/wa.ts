@@ -13,6 +13,7 @@ import {
 import { pino } from 'pino'
 import type { Gateway, GroupInfo, SessionState, SessionStatus, Transport } from './gateway.js'
 import { isGroupJid, isLidJid, jidToPhone, keyToPhone, phoneToJid } from './phone.js'
+import { ackStatuses } from './status-ack.js'
 import { WaVersion } from './wa-version.js'
 
 /** The close code WhatsApp gives a client that names a web version it no longer accepts. */
@@ -81,6 +82,7 @@ export class WhatsApp implements Transport {
     this.sock = sock
 
     sock.ev.on('creds.update', saveCreds)
+    ackStatuses(sock, this.log)
 
     sock.ev.on('connection.update', (u) => {
       if (u.qr) this.set('qr', u.qr)
